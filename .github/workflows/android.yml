@@ -51,7 +51,9 @@ jobs:
           version/min_sdk="23"
           version/target_sdk="34"
           EOF
-          godot --headless --editor --import --path .
+          godot --headless --editor --import --path . 2>&1 | tee /tmp/godot-import.log
+          if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script' /tmp/godot-import.log; then exit 1; fi
+          godot --headless --path . --script res://main.gd --check-only
           export GODOT_ANDROID_KEYSTORE_DEBUG_PATH="$HOME/.android/debug.keystore"
           export GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey
           export GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android
