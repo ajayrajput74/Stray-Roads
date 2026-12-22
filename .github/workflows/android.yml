@@ -1,0 +1,26 @@
+name: Build Android APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: barichello/godot-ci:4.3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure Android
+        run: |
+          mkdir -p ~/.config/godot build
+          keytool -genkeypair -keystore /tmp/debug.keystore -storepass android -alias androiddebugkey -keypass android -dname 'CN=Android Debug' -keyalg RSA -keysize 2048 -validity 10000
+          printf '[gd_resource type="EditorSettings" format=3]\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\nexport/android/debug_keystore = "/tmp/debug.keystore"\n' "$ANDROID_HOME" "$JAVA_HOME" > ~/.config/godot/editor_settings-4.3.tres
+      - name: Import and export
+        run: |
+          godot --headless --editor --import --path .
+          godot --headless --path . --export-debug Android build/StrayRoads.apk
+          test -s build/StrayRoads.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StrayRoads-APK
+          path: build/StrayRoads.apk
