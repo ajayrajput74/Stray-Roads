@@ -175,7 +175,12 @@ func surface_mat(kind: String) -> StandardMaterial3D:
 	m.vertex_color_use_as_albedo=true
 	m.roughness=0.95
 	m.cull_mode=BaseMaterial3D.CULL_DISABLED
-	if kind=="road" or kind=="ground":
+	if kind=="road" and ResourceLoader.exists("res://assets/asphalt_color.jpg"):
+		m.albedo_texture=load("res://assets/asphalt_color.jpg") as Texture2D
+		m.normal_enabled=true
+		m.normal_texture=load("res://assets/asphalt_normal.jpg") as Texture2D
+		m.roughness_texture=load("res://assets/asphalt_rough.jpg") as Texture2D
+	elif kind=="road" or kind=="ground":
 		var image := Image.create(128,128,false,Image.FORMAT_RGB8)
 		var r := RandomNumberGenerator.new()
 		r.seed=55 if kind=="road" else 89
@@ -281,7 +286,7 @@ func make_chunk(index: int):
 	for i in range(40):
 		var s := start+i*2.0
 		strip(road,s,s+2,-5.4,5.4,0.015,Color("77766c"))
-		strip(road,s,s+2,-4.5,4.5,0.035,Color("35383b"))
+		strip(road,s,s+2,-4.5,4.5,0.035,Color("b0b0b0") if ResourceLoader.exists("res://assets/asphalt_color.jpg") else Color("35383b"))
 		for side in [-1.0,1.0]:
 			strip(paint,s,s+2,side*4.18-0.055,side*4.18+0.055,0.05,Color("e9e8d9"))
 		if i%4<2:
