@@ -11,8 +11,11 @@ var zones := {}
 var chunks := {}
 var materials := {}
 var rng := RandomNumberGenerator.new()
+var terrain_noise := FastNoiseLite.new()
+var detail_noise := FastNoiseLite.new()
+var surface_materials := {}
 func road_x(s: float) -> float:
-	return 22.0*sin(s/100.0)+9.0*sin(s/43.0)
+	return 32.0*sin(s/145.0)+13.0*sin(s/57.0)
 func mat(c: Color) -> StandardMaterial3D:
 	if materials.has(c): return materials[c]
 	var m := StandardMaterial3D.new()
@@ -31,20 +34,35 @@ func block(parent: Node3D,p: Vector3,dimensions: Vector3,c: Color) -> MeshInstan
 func _ready():
 	var env := WorldEnvironment.new()
 	env.environment=Environment.new()
-	env.environment.background_mode=Environment.BG_COLOR
-	env.environment.background_color=Color("a5c7dd")
+	env.environment.background_mode=Environment.BG_SKY
+	var sky := Sky.new()
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color=Color("426f9b")
+	sky_mat.sky_horizon_color=Color("c4d5df")
+	sky_mat.ground_bottom_color=Color("52634d")
+	sky_mat.ground_horizon_color=Color("b9c9cb")
+	sky_mat.sun_angle_max=12.0
+	sky.sky_material=sky_mat
+	env.environment.sky=sky
+	terrain_noise.seed=742
+	terrain_noise.frequency=0.012
+	terrain_noise.fractal_octaves=4
+	detail_noise.seed=193
+	detail_noise.frequency=0.09
 	env.environment.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR
 	env.environment.ambient_light_color=Color("d5e3f0")
-	env.environment.ambient_light_energy=0.8
+	env.environment.ambient_light_energy=0.48
 	add_child(env)
 	var sun := DirectionalLight3D.new()
 	add_child(sun)
 	sun.rotation_degrees=Vector3(-48,-35,0)
-	sun.light_energy=1.1
+	sun.light_energy=1.25
+	sun.light_color=Color("fff0d8")
+	sun.directional_shadow_max_distance=110.0
 	sun.shadow_enabled=true
 	env.environment.fog_enabled=true
 	env.environment.fog_light_color=Color("a5c7dd")
-	env.environment.fog_density=0.003
+	env.environment.fog_density=0.0018
 	car=Node3D.new()
 	add_child(car)
 	block(car,Vector3(0,0.55,0),Vector3(1.85,0.48,4.2),Color("536e68"))
@@ -68,59 +86,143 @@ func _ready():
 	cam=Camera3D.new()
 	add_child(cam)
 	cam.current=true
-	cam.far=650
+	cam.far=950
 	cam.position=Vector3(0,3,8)
 	make_ui()
 	update_chunks()
+func height_at(x: float, z: float) -> float:
+	var d := absf(x-road_x(-z))
+	var rise := smoothstep(6.0,65.0,d)
+	var ridge := smoothstep(35.0,155.0,d)
+	var n := terrain_noise.get_noise_2d(x,z)
+	var detail := detail_noise.get_noise_2d(x,z)
+	return -0.12+rise*(3.0+n*12.0+detail*1.6)+ridge*(38.0+45.0*n+14.0*sin(z*0.012+x*0.024))
+
+func surface_mat(kind: String) -> StandardMaterial3D:
+	if surface_materials.has(kind): return surface_materials[kind]
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo=true
+	m.roughness=0.95
+	m.cull_mode=BaseMaterial3D.CULL_DISABLED
+	if kind=="road" or kind=="ground":
+		var image := Image.create(128,128,false,Image.FORMAT_RGB8)
+		var r := RandomNumberGenerator.new()
+		r.seed=55 if kind=="road" else 89
+		for y in range(128):
+			for x in range(128):
+				var v := r.randf_range(0.72,1.0)
+				image.set_pixel(x,y,Color(v,v,v))
+		image.generate_mipmaps()
+		m.albedo_texture=ImageTexture.create_from_image(image)
+	surface_materials[kind]=m
+	return m
+
+func vertex(st: SurfaceTool, p: Vector3, c: Color):
+	st.set_color(c)
+	st.set_uv(Vector2(p.x,p.z)*0.45)
+	st.add_vertex(p)
+
+func quad(st: SurfaceTool, a: Vector3,b: Vector3,c: Vector3,d: Vector3, ca: Color,cb: Color,cc: Color,cd: Color):
+	vertex(st,a,ca)
+	vertex(st,b,cb)
+	vertex(st,c,cc)
+	vertex(st,a,ca)
+	vertex(st,c,cc)
+	vertex(st,d,cd)
+
+func finish_surface(root: Node3D, st: SurfaceTool, kind: String):
+	st.generate_normals()
+	var n := MeshInstance3D.new()
+	n.mesh=st.commit()
+	n.material_override=surface_mat(kind)
+	root.add_child(n)
+
+func ground_color(p: Vector3) -> Color:
+	var n := detail_noise.get_noise_2d(p.x,p.z)
+	var c := Color("344d29").lerp(Color("81934d"),clampf(0.5+n,0.0,1.0))
+	return c.lerp(Color("777b72"),smoothstep(18.0,45.0,p.y))
+
+func road_point(s: float, lateral: float, y: float) -> Vector3:
+	return Vector3(road_x(s)+lateral,y,-s)
+
+func strip(st: SurfaceTool,s: float,e: float,l: float,r: float,y: float,c: Color):
+	quad(st,road_point(s,l,y),road_point(s,r,y),road_point(e,r,y),road_point(e,l,y),c,c,c,c)
+
+func pine(root: Node3D,p: Vector3,h: float):
+	block(root,p+Vector3(0,h*0.35,0),Vector3(h*0.065,h*0.7,h*0.065),Color("594535"))
+	for j in range(4):
+		var mesh := CylinderMesh.new()
+		mesh.top_radius=0.04
+		mesh.bottom_radius=h*(0.25-float(j)*0.045)
+		mesh.height=h*0.43
+		mesh.radial_segments=9
+		var n := MeshInstance3D.new()
+		n.mesh=mesh
+		n.material_override=mat(Color("203e2c").lerp(Color("527348"),float(j)*0.22))
+		root.add_child(n)
+		n.position=p+Vector3(0,h*(0.39+float(j)*0.15),0)
+		n.rotation.y=float(j)*0.7
+
 func make_chunk(index: int):
 	var root := Node3D.new()
 	add_child(root)
 	chunks[index]=root
 	rng.seed=index+100000
+	var start := float(index*80)
+	var ground := SurfaceTool.new()
+	ground.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var lanes := [-220.0,-180.0,-150.0,-125.0,-100.0,-80.0,-60.0,-45.0,-32.0,-22.0,-15.0,-10.0,-6.0,0.0,6.0,10.0,15.0,22.0,32.0,45.0,60.0,80.0,100.0,125.0,150.0,180.0,220.0]
 	for i in range(20):
-		var s := float(index*80+i*4)
-		var a := Vector3(road_x(s),0,-s)
-		var b := Vector3(road_x(s+4),0,-s-4)
-		var center := (a+b)/2
-		var road := block(root,center,Vector3(9,0.12,a.distance_to(b)+0.25),Color("353a40"))
-		road.rotation.y=atan2(a.x-b.x,a.z-b.z)
-		var stripe := block(root,center+Vector3(0,0.075,0),Vector3(0.12,0.02,2.0),Color("f4e5b2"))
-		stripe.rotation.y=road.rotation.y
-		block(root,Vector3(center.x,-0.45,center.z),Vector3(260,0.7,4.1),Color("71845a"))
-		for side in [-1,1]:
-			var edge := block(root,center+Vector3(side*4.2,0.075,0),Vector3(0.12,0.02,a.distance_to(b)),Color("e5e4da"))
-			edge.rotation.y=road.rotation.y
-			edge.position=center+road.transform.basis*Vector3(side*4.2,0.075,0)
-			if i%3!=0: continue
-			var p := center+Vector3(side*rng.randf_range(9,25),0,0)
-			block(root,p+Vector3(0,1,0),Vector3(0.4,2,0.4),Color("67503a"))
-			var tree := MeshInstance3D.new()
-			var cone := CylinderMesh.new()
-			cone.top_radius=0
-			cone.bottom_radius=1.5
-			cone.height=4.5
-			cone.radial_segments=7
-			tree.mesh=cone
-			tree.material_override=mat(Color("365d43"))
-			root.add_child(tree)
-			tree.position=p+Vector3(0,3.5,0)
-	for side in [-1,1]:
-		var hill := MeshInstance3D.new()
-		var cone := CylinderMesh.new()
-		cone.top_radius=4
-		cone.bottom_radius=45
-		cone.height=rng.randf_range(30,70)
-		cone.radial_segments=7
-		hill.mesh=cone
-		hill.material_override=mat(Color("65766c"))
-		root.add_child(hill)
-		hill.position=Vector3(side*75,cone.height/2-3,-index*80-40)
+		var s := start+i*4.0
+		for j in range(lanes.size()-1):
+			var a := road_point(s,lanes[j],0)
+			var b := road_point(s,lanes[j+1],0)
+			var c := road_point(s+4,lanes[j+1],0)
+			var d := road_point(s+4,lanes[j],0)
+			a.y=height_at(a.x,a.z)
+			b.y=height_at(b.x,b.z)
+			c.y=height_at(c.x,c.z)
+			d.y=height_at(d.x,d.z)
+			quad(ground,a,b,c,d,ground_color(a),ground_color(b),ground_color(c),ground_color(d))
+	finish_surface(root,ground,"ground")
+	var road := SurfaceTool.new()
+	road.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var paint := SurfaceTool.new()
+	paint.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(40):
+		var s := start+i*2.0
+		strip(road,s,s+2,-5.4,5.4,0.015,Color("77766c"))
+		strip(road,s,s+2,-4.5,4.5,0.035,Color("35383b"))
+		for side in [-1.0,1.0]:
+			strip(paint,s,s+2,side*4.18-0.055,side*4.18+0.055,0.05,Color("e9e8d9"))
+		if i%4<2:
+			strip(paint,s,s+2,-0.065,0.065,0.05,Color("e8dfc4"))
+	finish_surface(root,road,"road")
+	finish_surface(root,paint,"paint")
+	for side in [-1.0,1.0]:
+		for i in range(22):
+			var s := start+rng.randf_range(0,80)
+			var x := road_x(s)+side*rng.randf_range(9,90)
+			var z := -s
+			pine(root,Vector3(x,height_at(x,z),z),rng.randf_range(3.8,9.0))
+		for i in range(9):
+			var s := start+rng.randf_range(0,80)
+			var x := road_x(s)+side*rng.randf_range(6,30)
+			var rock := MeshInstance3D.new()
+			var mesh := SphereMesh.new()
+			mesh.radial_segments=7
+			mesh.rings=4
+			rock.mesh=mesh
+			rock.material_override=mat(Color("74766a"))
+			root.add_child(rock)
+			rock.position=Vector3(x,height_at(x,-s),-s)
+			rock.scale=Vector3(rng.randf_range(0.5,1.8),rng.randf_range(0.3,0.9),rng.randf_range(0.5,1.5))
 func update_chunks():
 	var k := int(floor(distance/80))
-	for j in range(k-1,k+5):
+	for j in range(k-1,k+7):
 		if not chunks.has(j): make_chunk(j)
 	for j in chunks.keys():
-		if j<k-1 or j>k+4:
+		if j<k-1 or j>k+6:
 			chunks[j].queue_free()
 			chunks.erase(j)
 func make_ui():
@@ -187,7 +289,7 @@ func _physics_process(dt: float):
 	offset=clampf(offset+turn*speed*0.23*dt,-7,7)
 	if abs(offset)>3.8: speed=move_toward(speed,8,10*dt)
 	distance+=speed*dt
-	car.position=Vector3(road_x(distance)+offset,0.08,-distance)
+	car.position=Vector3(road_x(distance)+offset,maxf(0.08,height_at(road_x(distance)+offset,-distance)+0.15),-distance)
 	var heading := atan2(road_x(distance)-road_x(distance+2),2.0)
 	car.rotation.y=heading-turn*0.15
 	var basis := car.transform.basis
