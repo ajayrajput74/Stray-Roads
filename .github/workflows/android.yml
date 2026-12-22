@@ -38,15 +38,19 @@ jobs:
           unzip -q /tmp/templates.zip -d /tmp/godot-templates
           mkdir -p ~/.local/share/godot/export_templates/4.3.stable
           cp -a /tmp/godot-templates/templates/. ~/.local/share/godot/export_templates/4.3.stable/
-      - name: Fetch CC0 asphalt material
+      - name: Fetch optional CC0 asphalt material
+        continue-on-error: true
         run: |
           mkdir -p assets
           python3 - <<'PY'
           import json, urllib.request
-          data=json.load(urllib.request.urlopen("https://api.polyhaven.com/files/asphalt_track",timeout=60))
+          data=json.load(urllib.request.urlopen(urllib.request.Request("https://api.polyhaven.com/files/asphalt_track",headers={"User-Agent":"StrayRoads/1.0 (game asset integration)"}),timeout=60))
           for key,name in [("diff","color"),("nor_gl","normal"),("rough","rough")]:
               url=data[key]["1k"]["jpg"]["url"]
-              urllib.request.urlretrieve(url,"assets/asphalt_"+name+".jpg")
+              urllib.request.urlretrieve(url,"assets/asphalt_"+name+".jpg.tmp")
+          import os
+          for name in ["color","normal","rough"]:
+              os.replace("assets/asphalt_"+name+".jpg.tmp","assets/asphalt_"+name+".jpg")
           PY
       - name: Configure signing and export
         run: |
