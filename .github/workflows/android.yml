@@ -6,32 +6,43 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    container:
-      image: barichello/godot-ci:4.3
     steps:
       - uses: actions/checkout@v4
-      - name: Configure Android
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK packages
         run: |
-          mkdir -p ~/.config/godot build ~/.local/share/godot/export_templates/4.3.stable
-          export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
-          test -x "$JAVA_HOME/bin/java"
-          TEMPLATE_DIR="$HOME/.local/share/godot/export_templates/4.3.stable"
-          if [ -f /root/.local/share/godot/export_templates/4.3.stable/android_debug.apk ]; then
-            cp -a /root/.local/share/godot/export_templates/4.3.stable/. "$TEMPLATE_DIR/"
-          else
-            curl -fL --retry 3 https://github.com/godotengine/godot-builds/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz -o /tmp/templates.zip
-            unzip -q /tmp/templates.zip 'templates/android_*.apk' -d /tmp/godot-templates
-            cp /tmp/godot-templates/templates/android_*.apk "$TEMPLATE_DIR/"
-          fi
-          test -s "$TEMPLATE_DIR/android_debug.apk"
-          test -s "$TEMPLATE_DIR/android_release.apk"
-          keytool -genkeypair -keystore /tmp/debug.keystore -storepass android -alias androiddebugkey -keypass android -dname 'CN=Android Debug' -keyalg RSA -keysize 2048 -validity 10000
-          printf '[gd_resource type="EditorSettings" format=3]\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\nexport/android/debug_keystore = "/tmp/debug.keystore"\n' "$ANDROID_HOME" "$JAVA_HOME" > ~/.config/godot/editor_settings-4.3.tres
-      - name: Import and export
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+      - name: Install Godot and templates
         run: |
+          curl -fL --retry 3 https://github.com/godotengine/godot-builds/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          sudo install /tmp/godot/Godot_v4.3-stable_linux.x86_64 /usr/local/bin/godot
+          curl -fL --retry 3 https://github.com/godotengine/godot-builds/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz -o /tmp/templates.zip
+          unzip -q /tmp/templates.zip 'templates/android_*.apk' -d /tmp/godot-templates
+          mkdir -p ~/.local/share/godot/export_templates/4.3.stable
+          cp /tmp/godot-templates/templates/android_*.apk ~/.local/share/godot/export_templates/4.3.stable/
+      - name: Configure signing and export
+        run: |
+          mkdir -p ~/.config/godot build ~/.android
+          keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -dname 'CN=Android Debug' -keyalg RSA -keysize 2048 -validity 10000
+          printf '[gd_resource type="EditorSettings" format=3]\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\nexport/android/debug_keystore = "%s"\nexport/android/debug_keystore_user = "androiddebugkey"\nexport/android/debug_keystore_pass = "android"\n' "$ANDROID_HOME" "$JAVA_HOME" "$HOME/.android/debug.keystore" > ~/.config/godot/editor_settings-4.3.tres
+          cat >> export_presets.cfg <<EOF
+          keystore/debug="$HOME/.android/debug.keystore"
+          keystore/debug_user="androiddebugkey"
+          keystore/debug_password="android"
+          package/signed=true
+          version/min_sdk="23"
+          version/target_sdk="34"
+          EOF
           godot --headless --editor --import --path .
-          godot --headless --path . --export-debug Android build/StrayRoads.apk
+          godot --headless --path . --quit-after 60
+          godot --headless --verbose --path . --export-debug Android build/StrayRoads.apk
           test -s build/StrayRoads.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify build/StrayRoads.apk
       - uses: actions/upload-artifact@v4
         with:
           name: StrayRoads-APK
