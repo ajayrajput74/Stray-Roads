@@ -19,6 +19,7 @@ var zones := {}
 var chunks := {}
 var materials := {}
 var rng := RandomNumberGenerator.new()
+var terrain_lanes: Array[float] = [-220.0,-180.0,-150.0,-125.0,-100.0,-80.0,-60.0,-45.0,-32.0,-22.0,-15.0,-10.0,-6.0,0.0,6.0,10.0,15.0,22.0,32.0,45.0,60.0,80.0,100.0,125.0,150.0,180.0,220.0]
 var terrain_noise := FastNoiseLite.new()
 var detail_noise := FastNoiseLite.new()
 var surface_materials := {}
@@ -169,6 +170,27 @@ func height_at(x: float, z: float) -> float:
 	var detail := detail_noise.get_noise_2d(x,z)
 	return -0.12+rise*(3.0+n*12.0+detail*1.6)+ridge*(38.0+45.0*n+14.0*sin(z*0.012+x*0.024))
 
+func ground_contact(x: float,z: float) -> float:
+	var s := -z
+	var start := floorf(s/4.0)*4.0
+	var t := (s-start)/4.0
+	var center := lerpf(road_x(start),road_x(start+4.0),t)
+	var lateral := x-center
+	if absf(lateral)<=4.5: return 0.035
+	if absf(lateral)<=5.4: return 0.015
+	for i in range(terrain_lanes.size()-1):
+		var l := terrain_lanes[i]
+		var r := terrain_lanes[i+1]
+		if lateral<l or lateral>r: continue
+		var u := (lateral-l)/(r-l)
+		var a := height_at(road_x(start)+l,-start)
+		var b := height_at(road_x(start)+r,-start)
+		var c := height_at(road_x(start+4.0)+r,-start-4.0)
+		var d := height_at(road_x(start+4.0)+l,-start-4.0)
+		if u>=t: return a+(b-a)*u+(c-b)*t
+		return a+(d-a)*t+(c-d)*u
+	return height_at(x,z)
+
 func surface_mat(kind: String) -> StandardMaterial3D:
 	if surface_materials.has(kind): return surface_materials[kind]
 	var m := StandardMaterial3D.new()
@@ -265,7 +287,7 @@ func make_chunk(index: int):
 	var start := float(index*80)
 	var ground := SurfaceTool.new()
 	ground.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var lanes := [-220.0,-180.0,-150.0,-125.0,-100.0,-80.0,-60.0,-45.0,-32.0,-22.0,-15.0,-10.0,-6.0,0.0,6.0,10.0,15.0,22.0,32.0,45.0,60.0,80.0,100.0,125.0,150.0,180.0,220.0]
+	var lanes := terrain_lanes
 	for i in range(20):
 		var s := start+i*4.0
 		for j in range(lanes.size()-1):
@@ -313,10 +335,10 @@ func make_chunk(index: int):
 			rock.scale=Vector3(rng.randf_range(0.5,1.8),rng.randf_range(0.3,0.9),rng.randf_range(0.5,1.5))
 func update_chunks():
 	var k := int(floor(distance/80))
-	for j in range(k-1,k+7):
+	for j in range(k-4,k+7):
 		if not chunks.has(j): make_chunk(j)
 	for j in chunks.keys():
-		if j<k-1 or j>k+6:
+		if j<k-4 or j>k+6:
 			chunks[j].queue_free()
 			chunks.erase(j)
 func make_ui():
@@ -409,8 +431,20 @@ func _physics_process(dt: float):
 	speed=velocity.length()
 	odometer+=speed*dt
 	distance=-drive_position.z
-	car.position=Vector3(drive_position.x,maxf(0.08,height_at(drive_position.x,drive_position.z)+0.15),drive_position.z)
-	car.rotation.y=yaw
+	var front := drive_position+forward*1.45
+	var rear := drive_position-forward*1.45
+	var left := drive_position-lateral*0.98
+	var right := drive_position+lateral*0.98
+	var hf := ground_contact(front.x,front.z)
+	var hr := ground_contact(rear.x,rear.z)
+	var hl := ground_contact(left.x,left.z)
+	var hh := ground_contact(right.x,right.z)
+	var up := Vector3.UP-forward*((hf-hr)/2.9)-lateral*((hh-hl)/1.96)
+	up=up.normalized()
+	var axis := forward.cross(up).normalized()
+	var target_basis := Basis(axis,up,axis.cross(up).normalized())
+	car.basis=car.basis.orthonormalized().slerp(target_basis,minf(1.0,dt*12.0))
+	car.position=Vector3(drive_position.x,maxf(ground_contact(drive_position.x,drive_position.z),(hf+hr+hl+hh)*0.25)+0.045,drive_position.z)
 	for pivot in wheel_pivots:
 		pivot.rotation.y=-angle
 	for spin in wheel_spinners:
@@ -421,7 +455,9 @@ func _physics_process(dt: float):
 	var target := car.position+basis*Vector3(0,2.65,6.3)
 	if mode==1: target=car.position+basis*Vector3(0,1.65,-0.55)
 	if mode==2: target=car.position+basis*Vector3(0,1.15,-2.2)
+	target.y=maxf(target.y,ground_contact(target.x,target.z)+1.1)
 	cam.position=cam.position.lerp(target,minf(1,dt*10))
+	cam.position.y=maxf(cam.position.y,ground_contact(cam.position.x,cam.position.z)+0.9)
 	cam.look_at(car.position+basis*Vector3(0,1.2,-18),Vector3.UP)
 	hud.text="STRAY ROADS   |   %03d km/h\n%.2f km" % [int(speed*3.6),odometer/1000]
 	update_chunks()
