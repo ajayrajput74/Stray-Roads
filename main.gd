@@ -1,5 +1,7 @@
 extends Node3D
 var car: Node3D
+var vehicle: VehicleBody3D
+var physics_wheels: Array[VehicleWheel3D] = []
 var wheel_pivots: Array[Node3D] = []
 var wheel_spinners: Array[Node3D] = []
 var brake_lights: Array[StandardMaterial3D] = []
@@ -72,9 +74,46 @@ func _ready():
 	env.environment.fog_enabled=true
 	env.environment.fog_light_color=Color("a5c7dd")
 	env.environment.fog_density=0.0018
+	vehicle=VehicleBody3D.new()
+	vehicle.mass=1350.0
+	vehicle.center_of_mass_mode=RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
+	vehicle.center_of_mass=Vector3(0,-0.25,0)
+	vehicle.continuous_cd=true
+	vehicle.position=Vector3(0,0.95,0)
+	vehicle.rotation.y=PI
+	add_child(vehicle)
+	var hull := CollisionShape3D.new()
+	var hull_shape := BoxShape3D.new()
+	hull_shape.size=Vector3(1.75,0.48,4.15)
+	hull.shape=hull_shape
+	vehicle.add_child(hull)
+	hull.position.y=0.05
 	car=Node3D.new()
-	add_child(car)
+	vehicle.add_child(car)
+	car.position.y=-0.55
+	car.rotation.y=PI
 	make_car()
+	for i in range(wheel_spinners.size()):
+		var spin := wheel_spinners[i]
+		var old_pivot := spin.get_parent() as Node3D
+		var wheel := VehicleWheel3D.new()
+		vehicle.add_child(wheel)
+		wheel.position=Vector3(-old_pivot.position.x,-0.18,-old_pivot.position.z)
+		wheel.wheel_radius=0.37
+		wheel.wheel_rest_length=0.20
+		wheel.suspension_travel=0.25
+		wheel.suspension_stiffness=35.0
+		wheel.suspension_max_force=9000.0
+		wheel.damping_compression=4.5
+		wheel.damping_relaxation=5.0
+		wheel.wheel_friction_slip=3.0
+		wheel.use_as_steering=old_pivot.position.z<0
+		wheel.use_as_traction=true
+		spin.reparent(wheel,false)
+		spin.rotation.y=PI
+		physics_wheels.append(wheel)
+		old_pivot.queue_free()
+	wheel_pivots.clear()
 	cam=Camera3D.new()
 	add_child(cam)
 	cam.current=true
@@ -235,6 +274,8 @@ func finish_surface(root: Node3D, st: SurfaceTool, kind: String):
 	n.mesh=st.commit()
 	n.material_override=surface_mat(kind)
 	root.add_child(n)
+	if kind=="ground" or kind=="road":
+		n.create_trimesh_collision()
 
 func ground_color(p: Vector3) -> Color:
 	var n := detail_noise.get_noise_2d(p.x,p.z)
@@ -258,6 +299,15 @@ func pine(root: Node3D,p: Vector3,h: float):
 	trunk.material_override=mat(Color("594333"))
 	root.add_child(trunk)
 	trunk.position=p+Vector3(0,h*0.44,0)
+	var body := StaticBody3D.new()
+	root.add_child(body)
+	body.position=trunk.position
+	var shape := CollisionShape3D.new()
+	var cylinder := CylinderShape3D.new()
+	cylinder.radius=h*0.045
+	cylinder.height=h*0.88
+	shape.shape=cylinder
+	body.add_child(shape)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for tier in range(9):
@@ -333,6 +383,7 @@ func make_chunk(index: int):
 			root.add_child(rock)
 			rock.position=Vector3(x,height_at(x,-s),-s)
 			rock.scale=Vector3(rng.randf_range(0.5,1.8),rng.randf_range(0.3,0.9),rng.randf_range(0.5,1.5))
+			rock.create_trimesh_collision()
 func update_chunks():
 	var k := int(floor(distance/80))
 	for j in range(k-4,k+7):
@@ -411,53 +462,28 @@ func _physics_process(dt: float):
 	if held("LEFT") or Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT): turn=-1
 	if held("RIGHT") or Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT): turn=1
 	steering=move_toward(steering,turn,dt*3.5)
-	var forward := Vector3(-sin(yaw),0,-cos(yaw))
-	var lateral := Vector3(cos(yaw),0,-sin(yaw))
-	var longitudinal := velocity.dot(forward)
-	var side_speed := velocity.dot(lateral)
-	var offroad := absf(drive_position.x-road_x(-drive_position.z))>4.5
-	var traction := 3.2 if offroad else 9.0
-	var throttle := 7.5 if gas else 0.0
-	var drag := 0.18+longitudinal*longitudinal*0.003
-	longitudinal=move_toward(longitudinal,0.0,(drag+(17.0 if stop else 0.0))*dt)
-	longitudinal=clampf(longitudinal+throttle*dt,0.0,48.0)
-	if offroad: longitudinal=move_toward(longitudinal,0.0,3.0*dt)
-	side_speed=move_toward(side_speed,0.0,traction*dt)
-	velocity=forward*longitudinal+lateral*side_speed
-	var angle := steering*lerpf(0.48,0.065,clampf(longitudinal/40.0,0.0,1.0))
-	yaw-=longitudinal/2.65*tan(angle)*dt
-	drive_position+=velocity*dt
-	drive_position.x=clampf(drive_position.x,road_x(-drive_position.z)-205.0,road_x(-drive_position.z)+205.0)
-	speed=velocity.length()
-	odometer+=speed*dt
-	distance=-drive_position.z
-	var front := drive_position+forward*1.45
-	var rear := drive_position-forward*1.45
-	var left := drive_position-lateral*0.98
-	var right := drive_position+lateral*0.98
-	var hf := ground_contact(front.x,front.z)
-	var hr := ground_contact(rear.x,rear.z)
-	var hl := ground_contact(left.x,left.z)
-	var hh := ground_contact(right.x,right.z)
-	var up := Vector3.UP-forward*((hf-hr)/2.9)-lateral*((hh-hl)/1.96)
-	up=up.normalized()
-	var axis := forward.cross(up).normalized()
-	var target_basis := Basis(axis,up,axis.cross(up).normalized())
-	car.basis=car.basis.orthonormalized().slerp(target_basis,minf(1.0,dt*12.0))
-	car.position=Vector3(drive_position.x,maxf(ground_contact(drive_position.x,drive_position.z),(hf+hr+hl+hh)*0.25)+0.045,drive_position.z)
-	for pivot in wheel_pivots:
-		pivot.rotation.y=-angle
-	for spin in wheel_spinners:
-		spin.rotate_x(-speed*dt/0.37)
+	speed=vehicle.linear_velocity.length()
+	var offroad := absf(vehicle.position.x-road_x(-vehicle.position.z))>4.5
+	vehicle.steering=-steering*lerpf(0.48,0.10,clampf(speed/38.0,0.0,1.0))
+	vehicle.engine_force=2200.0 if gas and speed<48.0 else 0.0
+	vehicle.brake=45.0 if stop else (1.0 if not gas else 0.0)
+	for wheel in physics_wheels:
+		wheel.wheel_friction_slip=1.6 if offroad else 3.0
 	for light in brake_lights:
 		light.emission_energy_multiplier=2.8 if stop else 0.65
-	var basis := car.transform.basis
-	var target := car.position+basis*Vector3(0,2.65,6.3)
-	if mode==1: target=car.position+basis*Vector3(0,1.65,-0.55)
-	if mode==2: target=car.position+basis*Vector3(0,1.15,-2.2)
+	odometer+=speed*dt
+	distance=-vehicle.position.z
+	if vehicle.position.y < -15.0 or absf(vehicle.position.x-road_x(distance))>210.0 or (vehicle.global_basis.y.y<0.15 and speed<1.0):
+		vehicle.global_transform=Transform3D(Basis(Vector3.UP,PI),Vector3(road_x(distance),1.2,-distance))
+		vehicle.linear_velocity=Vector3.ZERO
+		vehicle.angular_velocity=Vector3.ZERO
+	var basis := car.global_basis
+	var target := car.global_position+basis*Vector3(0,2.65,6.3)
+	if mode==1: target=car.global_position+basis*Vector3(0,1.65,-0.55)
+	if mode==2: target=car.global_position+basis*Vector3(0,1.15,-2.2)
 	target.y=maxf(target.y,ground_contact(target.x,target.z)+1.1)
-	cam.position=cam.position.lerp(target,minf(1,dt*10))
+	cam.position=cam.position.lerp(target,minf(1.0,dt*10.0))
 	cam.position.y=maxf(cam.position.y,ground_contact(cam.position.x,cam.position.z)+0.9)
-	cam.look_at(car.position+basis*Vector3(0,1.2,-18),Vector3.UP)
+	cam.look_at(car.global_position+basis*Vector3(0,1.2,-18),Vector3.UP)
 	hud.text="STRAY ROADS   |   %03d km/h\n%.2f km" % [int(speed*3.6),odometer/1000]
 	update_chunks()
