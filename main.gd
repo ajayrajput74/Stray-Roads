@@ -233,12 +233,12 @@ func make_chunk(index: int):
 	for side in [-1.0,1.0]:
 		for i in range(22):
 			var s := start+rng.randf_range(0,80)
-			var x := road_x(s)+side*rng.randf_range(9,90)
+			var x: float = road_x(s)+float(side)*rng.randf_range(9,90)
 			var z := -s
 			pine(root,Vector3(x,height_at(x,z),z),rng.randf_range(3.8,9.0))
 		for i in range(9):
 			var s := start+rng.randf_range(0,80)
-			var x := road_x(s)+side*rng.randf_range(6,30)
+			var x: float = road_x(s)+float(side)*rng.randf_range(6,30)
 			var rock := MeshInstance3D.new()
 			var mesh := SphereMesh.new()
 			mesh.radial_segments=7
