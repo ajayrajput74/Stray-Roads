@@ -56,12 +56,12 @@ func _ready():
 	detail_noise.frequency=0.09
 	env.environment.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR
 	env.environment.ambient_light_color=Color("d5e3f0")
-	env.environment.ambient_light_energy=0.48
+	env.environment.ambient_light_energy=0.38
 	add_child(env)
 	var sun := DirectionalLight3D.new()
 	add_child(sun)
 	sun.rotation_degrees=Vector3(-48,-35,0)
-	sun.light_energy=1.25
+	sun.light_energy=1.05
 	sun.light_color=Color("fff0d8")
 	sun.directional_shadow_max_distance=110.0
 	sun.shadow_enabled=true
@@ -146,7 +146,8 @@ func surface_mat(kind: String) -> StandardMaterial3D:
 		r.seed=55 if kind=="road" else 89
 		for y in range(128):
 			for x in range(128):
-				var v := r.randf_range(0.72,1.0)
+				var v := r.randf_range(0.58,1.0)
+				if kind=="ground": v=clampf(v+detail_noise.get_noise_2d(float(x)*2.0,float(y)*2.0)*0.3,0.25,1.0)
 				image.set_pixel(x,y,Color(v,v,v))
 		image.generate_mipmaps()
 		m.albedo_texture=ImageTexture.create_from_image(image)
@@ -175,8 +176,8 @@ func finish_surface(root: Node3D, st: SurfaceTool, kind: String):
 
 func ground_color(p: Vector3) -> Color:
 	var n := detail_noise.get_noise_2d(p.x,p.z)
-	var c := Color("344d29").lerp(Color("81934d"),clampf(0.5+n,0.0,1.0))
-	return c.lerp(Color("777b72"),smoothstep(18.0,45.0,p.y))
+	var c := Color("293b22").lerp(Color("687745"),clampf(0.5+n,0.0,1.0))
+	return c.lerp(Color("62645d"),smoothstep(18.0,45.0,p.y))
 
 func road_point(s: float, lateral: float, y: float) -> Vector3:
 	return Vector3(road_x(s)+lateral,y,-s)
@@ -185,19 +186,36 @@ func strip(st: SurfaceTool,s: float,e: float,l: float,r: float,y: float,c: Color
 	quad(st,road_point(s,l,y),road_point(s,r,y),road_point(e,r,y),road_point(e,l,y),c,c,c,c)
 
 func pine(root: Node3D,p: Vector3,h: float):
-	block(root,p+Vector3(0,h*0.35,0),Vector3(h*0.065,h*0.7,h*0.065),Color("594535"))
-	for j in range(4):
-		var mesh := CylinderMesh.new()
-		mesh.top_radius=0.04
-		mesh.bottom_radius=h*(0.25-float(j)*0.045)
-		mesh.height=h*0.43
-		mesh.radial_segments=9
-		var n := MeshInstance3D.new()
-		n.mesh=mesh
-		n.material_override=mat(Color("203e2c").lerp(Color("527348"),float(j)*0.22))
-		root.add_child(n)
-		n.position=p+Vector3(0,h*(0.39+float(j)*0.15),0)
-		n.rotation.y=float(j)*0.7
+	var trunk := MeshInstance3D.new()
+	var bark := CylinderMesh.new()
+	bark.top_radius=h*0.012
+	bark.bottom_radius=h*0.045
+	bark.height=h*0.88
+	bark.radial_segments=7
+	trunk.mesh=bark
+	trunk.material_override=mat(Color("594333"))
+	root.add_child(trunk)
+	trunk.position=p+Vector3(0,h*0.44,0)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for tier in range(9):
+		var level := float(tier)/9.0
+		var y := h*(0.22+level*0.75)
+		var radius := h*0.29*(1.0-level)
+		for branch in range(11):
+			var angle := float(branch)*TAU/11.0+float(tier)*2.4
+			var direction := Vector3(cos(angle),0,sin(angle))
+			var across := Vector3(-direction.z,0,direction.x)
+			var base := Vector3(0,y+h*0.10,0)
+			var tip := direction*radius*rng.randf_range(0.78,1.15)+Vector3(0,y-h*0.035,0)
+			var middle := base.lerp(tip,0.57)
+			var width := radius*0.24
+			var col := Color("173b27").lerp(Color("63834a"),rng.randf_range(0.1,0.8))
+			quad(st,base,middle+across*width,tip,middle-across*width,col,col,col,col)
+			quad(st,base,middle+Vector3.UP*width,tip,middle-Vector3.UP*width,col,col,col,col)
+	finish_surface(root,st,"foliage")
+	var foliage := root.get_child(root.get_child_count()-1) as MeshInstance3D
+	foliage.position=p
 
 func make_chunk(index: int):
 	var root := Node3D.new()
@@ -236,7 +254,7 @@ func make_chunk(index: int):
 	finish_surface(root,road,"road")
 	finish_surface(root,paint,"paint")
 	for side in [-1.0,1.0]:
-		for i in range(22):
+		for i in range(15):
 			var s := start+rng.randf_range(0,80)
 			var x: float = road_x(s)+float(side)*rng.randf_range(9,90)
 			var z := -s
