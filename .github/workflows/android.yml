@@ -52,6 +52,18 @@ jobs:
           for name in ["color","normal","rough"]:
               os.replace("assets/asphalt_"+name+".jpg.tmp","assets/asphalt_"+name+".jpg")
           PY
+      - uses: actions/cache@v4
+        with:
+          path: assets/pine.glb
+          key: pine-cc0-5f06200-v1
+      - name: Fetch textured forest model
+        run: |
+          mkdir -p assets
+          if [ ! -s assets/pine.glb ]; then
+            curl -fL --retry 2 --max-time 90 'https://cdn.mint.gg/owned-artifacts/5f06200f17281ac0475fd60fbad5f6baab6b8351a1c314726103f5cf27a1a034' -o /tmp/pine.glb
+            python3 -c 'import struct; p=open("/tmp/pine.glb","rb").read(); assert p[:4]==b"glTF" and struct.unpack_from("<I",p,8)[0]==len(p)'
+            mv /tmp/pine.glb assets/pine.glb
+          fi
       - name: Configure signing and export
         run: |
           mkdir -p ~/.config/godot build ~/.android
