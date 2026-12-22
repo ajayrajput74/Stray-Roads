@@ -4,6 +4,11 @@ var cam: Camera3D
 var speed := 0.0
 var distance := 0.0
 var offset := 0.0
+var drive_position := Vector3.ZERO
+var yaw := 0.0
+var steering := 0.0
+var velocity := Vector3.ZERO
+var odometer := 0.0
 var mode := 0
 var hud: Label
 var keys := {}
@@ -325,18 +330,34 @@ func _physics_process(dt: float):
 	var turn := 0.0
 	if held("LEFT") or Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT): turn=-1
 	if held("RIGHT") or Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT): turn=1
-	speed=clampf(speed+(8.0 if gas else -2.0)*dt-(20.0 if stop else 0.0)*dt,0,38)
-	offset=clampf(offset+turn*speed*0.23*dt,-7,7)
-	if abs(offset)>3.8: speed=move_toward(speed,8,10*dt)
-	distance+=speed*dt
-	car.position=Vector3(road_x(distance)+offset,maxf(0.08,height_at(road_x(distance)+offset,-distance)+0.15),-distance)
-	var heading := atan2(road_x(distance)-road_x(distance+2),2.0)
-	car.rotation.y=heading-turn*0.15
+	steering=move_toward(steering,turn,dt*3.5)
+	var forward := Vector3(-sin(yaw),0,-cos(yaw))
+	var lateral := Vector3(cos(yaw),0,-sin(yaw))
+	var longitudinal := velocity.dot(forward)
+	var side_speed := velocity.dot(lateral)
+	var offroad := absf(drive_position.x-road_x(-drive_position.z))>4.5
+	var traction := 3.2 if offroad else 9.0
+	var throttle := 7.5 if gas else 0.0
+	var drag := 0.18+longitudinal*longitudinal*0.003
+	longitudinal=move_toward(longitudinal,0.0,(drag+(17.0 if stop else 0.0))*dt)
+	longitudinal=clampf(longitudinal+throttle*dt,0.0,48.0)
+	if offroad: longitudinal=move_toward(longitudinal,0.0,3.0*dt)
+	side_speed=move_toward(side_speed,0.0,traction*dt)
+	velocity=forward*longitudinal+lateral*side_speed
+	var angle := steering*lerpf(0.48,0.065,clampf(longitudinal/40.0,0.0,1.0))
+	yaw-=longitudinal/2.65*tan(angle)*dt
+	drive_position+=velocity*dt
+	drive_position.x=clampf(drive_position.x,road_x(-drive_position.z)-205.0,road_x(-drive_position.z)+205.0)
+	speed=velocity.length()
+	odometer+=speed*dt
+	distance=-drive_position.z
+	car.position=Vector3(drive_position.x,maxf(0.08,height_at(drive_position.x,drive_position.z)+0.15),drive_position.z)
+	car.rotation.y=yaw
 	var basis := car.transform.basis
-	var target := car.position+basis*Vector3(0,3.1,7.5)
+	var target := car.position+basis*Vector3(0,2.65,6.3)
 	if mode==1: target=car.position+basis*Vector3(0,1.65,-0.55)
 	if mode==2: target=car.position+basis*Vector3(0,1.15,-2.2)
 	cam.position=cam.position.lerp(target,minf(1,dt*10))
 	cam.look_at(car.position+basis*Vector3(0,1.2,-18),Vector3.UP)
-	hud.text="STRAY ROADS   |   %03d km/h\n%.2f km" % [int(speed*3.6),distance/1000]
+	hud.text="STRAY ROADS   |   %03d km/h\n%.2f km" % [int(speed*3.6),odometer/1000]
 	update_chunks()
