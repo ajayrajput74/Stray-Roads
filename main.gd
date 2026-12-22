@@ -1,5 +1,8 @@
 extends Node3D
 var car: Node3D
+var wheel_pivots: Array[Node3D] = []
+var wheel_spinners: Array[Node3D] = []
+var brake_lights: Array[StandardMaterial3D] = []
 var cam: Camera3D
 var speed := 0.0
 var distance := 0.0
@@ -101,30 +104,62 @@ func car_shell(parent: Node3D, sections: Array, color: Color, metallic: float):
 func profile(z: float,w: float,low: float,high: float) -> Array:
 	return [Vector3(-w*0.88,low,z),Vector3(-w,low+0.13,z),Vector3(-w*0.94,high-0.06,z),Vector3(-w*0.65,high,z),Vector3(w*0.65,high,z),Vector3(w*0.94,high-0.06,z),Vector3(w,low+0.13,z),Vector3(w*0.88,low,z)]
 
+func car_detail(parent: Node3D,p: Vector3,size: Vector3,c: Color) -> MeshInstance3D:
+	var n := block(parent,p,size,c)
+	var mesh := n.mesh as BoxMesh
+	mesh.subdivide_width=1
+	return n
+
 func make_car():
-	var paint := Color("254b69")
-	car_shell(car,[profile(-2.22,0.77,0.34,0.58),profile(-1.83,0.94,0.28,0.78),profile(-0.85,0.98,0.28,0.86),profile(0.8,0.98,0.28,0.87),profile(1.83,0.94,0.30,0.83),profile(2.18,0.81,0.35,0.68)],paint,0.65)
-	car_shell(car,[profile(-1.02,0.73,0.82,0.86),profile(-0.37,0.67,0.85,1.27),profile(0.58,0.65,0.85,1.29),profile(1.48,0.73,0.84,0.87)],Color("172b3a"),0.35)
-	car_shell(car,[profile(-0.37,0.67,1.23,1.28),profile(0.58,0.65,1.24,1.30)],paint,0.65)
-	block(car,Vector3(0,0.42,2.16),Vector3(1.52,0.15,0.12),Color("171b20"))
-	block(car,Vector3(0,0.66,2.19),Vector3(0.36,0.12,0.025),Color("c5c7c4"))
+	var paint := Color("b52d18")
+	var dark := Color("15191e")
+	car_shell(car,[profile(-2.35,0.78,0.30,0.49),profile(-2.22,0.96,0.26,0.60),profile(-1.70,1.03,0.25,0.76),profile(-1.15,1.04,0.26,0.79),profile(-0.45,0.97,0.25,0.73),profile(0.40,0.99,0.25,0.75),profile(1.15,1.08,0.27,0.87),profile(1.85,1.07,0.29,0.89),profile(2.20,0.99,0.30,0.83),profile(2.29,0.88,0.35,0.72)],paint,0.52)
+	car_shell(car,[profile(-1.10,0.76,0.76,0.80),profile(-0.72,0.72,0.77,1.04),profile(-0.30,0.65,0.78,1.23),profile(0.22,0.64,0.78,1.25),profile(0.68,0.68,0.79,1.15),profile(1.37,0.79,0.83,0.88)],Color("172733"),0.18)
+	car_shell(car,[profile(-0.30,0.65,1.20,1.23),profile(0.22,0.64,1.22,1.25),profile(0.52,0.65,1.17,1.21)],paint,0.52)
+	car_detail(car,Vector3(0,0.27,-2.23),Vector3(1.88,0.09,0.30),dark)
+	car_detail(car,Vector3(0,0.37,2.25),Vector3(1.86,0.18,0.16),dark)
+	car_detail(car,Vector3(0,0.62,2.28),Vector3(1.64,0.23,0.05),dark)
+	car_detail(car,Vector3(0,0.53,2.32),Vector3(0.36,0.11,0.025),Color("dedbd0"))
+	car_detail(car,Vector3(0,1.01,1.99),Vector3(1.95,0.065,0.32),dark)
 	for side in [-1.0,1.0]:
-		block(car,Vector3(side*0.59,0.67,2.17),Vector3(0.42,0.085,0.035),Color("e92832"))
-		block(car,Vector3(side*0.59,0.60,-2.19),Vector3(0.39,0.085,0.035),Color("e9f2ff"))
-		block(car,Vector3(side*0.85,0.98,-0.4),Vector3(0.25,0.11,0.20),paint)
-		for z in [-1.35,1.35]:
+		car_detail(car,Vector3(side*0.73,0.94,1.99),Vector3(0.10,0.16,0.12),dark)
+		car_detail(car,Vector3(side*0.99,0.31,0),Vector3(0.15,0.13,2.35),dark)
+		car_detail(car,Vector3(side*0.91,0.65,0.79),Vector3(0.09,0.24,0.60),dark)
+		car_detail(car,Vector3(side*0.94,0.96,-0.55),Vector3(0.29,0.12,0.23),paint)
+		var light := car_detail(car,Vector3(side*0.61,0.72,2.32),Vector3(0.61,0.055,0.025),Color("ff1920"))
+		var lm := StandardMaterial3D.new()
+		lm.albedo_color=Color("ff1920")
+		lm.emission_enabled=true
+		lm.emission=Color("ff1010")
+		lm.emission_energy_multiplier=0.65
+		light.material_override=lm
+		brake_lights.append(lm)
+		car_detail(car,Vector3(side*0.66,0.57,-2.30),Vector3(0.52,0.065,0.035),Color("e7f3ff"))
+		for z in [-1.46,1.45]:
+			var pivot := Node3D.new()
+			car.add_child(pivot)
+			pivot.position=Vector3(side*0.98,0.37,z)
+			var spin := Node3D.new()
+			pivot.add_child(spin)
+			wheel_spinners.append(spin)
+			if z<0: wheel_pivots.append(pivot)
 			for rim in [false,true]:
 				var wheel := MeshInstance3D.new()
 				var cylinder := CylinderMesh.new()
-				cylinder.top_radius=0.24 if rim else 0.36
+				cylinder.top_radius=0.27 if rim else 0.37
 				cylinder.bottom_radius=cylinder.top_radius
-				cylinder.height=0.04 if rim else 0.26
-				cylinder.radial_segments=24
+				cylinder.height=0.035 if rim else 0.31
+				cylinder.radial_segments=40
 				wheel.mesh=cylinder
-				wheel.material_override=mat(Color("9ba3aa") if rim else Color("17191d"))
-				car.add_child(wheel)
-				wheel.position=Vector3(side*(1.04 if rim else 0.91),0.36,z)
+				wheel.material_override=mat(Color("30343b") if rim else Color("111216"))
+				spin.add_child(wheel)
+				wheel.position.x=side*0.16 if rim else 0.0
 				wheel.rotation_degrees.z=90
+			for j in range(10):
+				var angle := float(j)*TAU/10.0
+				var spoke := car_detail(spin,Vector3(side*0.185,sin(angle)*0.14,cos(angle)*0.14),Vector3(0.025,0.045,0.24),Color("a5aab0"))
+				spoke.rotation.x=-angle
+			car_detail(spin,Vector3(side*0.20,0,0),Vector3(0.035,0.10,0.10),dark)
 
 func height_at(x: float, z: float) -> float:
 	var d := absf(x-road_x(-z))
@@ -371,6 +406,12 @@ func _physics_process(dt: float):
 	distance=-drive_position.z
 	car.position=Vector3(drive_position.x,maxf(0.08,height_at(drive_position.x,drive_position.z)+0.15),drive_position.z)
 	car.rotation.y=yaw
+	for pivot in wheel_pivots:
+		pivot.rotation.y=-angle
+	for spin in wheel_spinners:
+		spin.rotate_x(-speed*dt/0.37)
+	for light in brake_lights:
+		light.emission_energy_multiplier=2.8 if stop else 0.65
 	var basis := car.transform.basis
 	var target := car.position+basis*Vector3(0,2.65,6.3)
 	if mode==1: target=car.position+basis*Vector3(0,1.65,-0.55)
