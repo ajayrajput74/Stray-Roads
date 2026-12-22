@@ -65,31 +65,62 @@ func _ready():
 	env.environment.fog_density=0.0018
 	car=Node3D.new()
 	add_child(car)
-	block(car,Vector3(0,0.55,0),Vector3(1.85,0.48,4.2),Color("536e68"))
-	block(car,Vector3(0,0.85,-1.25),Vector3(1.78,0.18,1.5),Color("78958c"))
-	block(car,Vector3(0,0.83,1.45),Vector3(1.8,0.22,1.1),Color("78958c"))
-	block(car,Vector3(0,1.12,0.15),Vector3(1.48,0.55,1.9),Color("243b50"))
-	for x in [-0.96,0.96]:
-		for z in [-1.3,1.3]:
-			var wheel := MeshInstance3D.new()
-			var cylinder := CylinderMesh.new()
-			cylinder.top_radius=0.36
-			cylinder.bottom_radius=0.36
-			cylinder.height=0.24
-			wheel.mesh=cylinder
-			wheel.material_override=mat(Color("17191d"))
-			car.add_child(wheel)
-			wheel.position=Vector3(x,0.36,z)
-			wheel.rotation_degrees.z=90
-	for x in [-0.65,0.65]:
-		block(car,Vector3(x,0.72,2.12),Vector3(0.4,0.17,0.06),Color("ff4545"))
+	make_car()
 	cam=Camera3D.new()
 	add_child(cam)
 	cam.current=true
 	cam.far=950
+	cam.fov=72.0
 	cam.position=Vector3(0,3,8)
 	make_ui()
 	update_chunks()
+func car_shell(parent: Node3D, sections: Array, color: Color, metallic: float):
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(sections.size()-1):
+		var a: Array=sections[i]
+		var b: Array=sections[i+1]
+		for j in range(a.size()-1):
+			quad(st,a[j],b[j],b[j+1],a[j+1],Color.WHITE,Color.WHITE,Color.WHITE,Color.WHITE)
+	st.generate_normals()
+	var n := MeshInstance3D.new()
+	n.mesh=st.commit()
+	var m := StandardMaterial3D.new()
+	m.albedo_color=color
+	m.metallic=metallic
+	m.roughness=0.27
+	m.cull_mode=BaseMaterial3D.CULL_DISABLED
+	n.material_override=m
+	parent.add_child(n)
+
+func profile(z: float,w: float,low: float,high: float) -> Array:
+	return [Vector3(-w*0.88,low,z),Vector3(-w,low+0.13,z),Vector3(-w*0.94,high-0.06,z),Vector3(-w*0.65,high,z),Vector3(w*0.65,high,z),Vector3(w*0.94,high-0.06,z),Vector3(w,low+0.13,z),Vector3(w*0.88,low,z)]
+
+func make_car():
+	var paint := Color("254b69")
+	car_shell(car,[profile(-2.22,0.77,0.34,0.58),profile(-1.83,0.94,0.28,0.78),profile(-0.85,0.98,0.28,0.86),profile(0.8,0.98,0.28,0.87),profile(1.83,0.94,0.30,0.83),profile(2.18,0.81,0.35,0.68)],paint,0.65)
+	car_shell(car,[profile(-1.02,0.73,0.82,0.86),profile(-0.37,0.67,0.85,1.27),profile(0.58,0.65,0.85,1.29),profile(1.48,0.73,0.84,0.87)],Color("172b3a"),0.35)
+	car_shell(car,[profile(-0.37,0.67,1.23,1.28),profile(0.58,0.65,1.24,1.30)],paint,0.65)
+	block(car,Vector3(0,0.42,2.16),Vector3(1.52,0.15,0.12),Color("171b20"))
+	block(car,Vector3(0,0.66,2.19),Vector3(0.36,0.12,0.025),Color("c5c7c4"))
+	for side in [-1.0,1.0]:
+		block(car,Vector3(side*0.59,0.67,2.17),Vector3(0.42,0.085,0.035),Color("e92832"))
+		block(car,Vector3(side*0.59,0.60,-2.19),Vector3(0.39,0.085,0.035),Color("e9f2ff"))
+		block(car,Vector3(side*0.85,0.98,-0.4),Vector3(0.25,0.11,0.20),paint)
+		for z in [-1.35,1.35]:
+			for rim in [false,true]:
+				var wheel := MeshInstance3D.new()
+				var cylinder := CylinderMesh.new()
+				cylinder.top_radius=0.24 if rim else 0.36
+				cylinder.bottom_radius=cylinder.top_radius
+				cylinder.height=0.04 if rim else 0.26
+				cylinder.radial_segments=24
+				wheel.mesh=cylinder
+				wheel.material_override=mat(Color("9ba3aa") if rim else Color("17191d"))
+				car.add_child(wheel)
+				wheel.position=Vector3(side*(1.04 if rim else 0.91),0.36,z)
+				wheel.rotation_degrees.z=90
+
 func height_at(x: float, z: float) -> float:
 	var d := absf(x-road_x(-z))
 	var rise := smoothstep(6.0,65.0,d)
@@ -235,7 +266,10 @@ func make_ui():
 	hud=Label.new()
 	ui.add_child(hud)
 	hud.position=Vector2(24,18)
-	hud.add_theme_font_size_override("font_size",26)
+	hud.add_theme_font_size_override("font_size",23)
+	hud.add_theme_color_override("font_shadow_color",Color(0,0,0,0.8))
+	hud.add_theme_constant_override("shadow_offset_x",2)
+	hud.add_theme_constant_override("shadow_offset_y",2)
 	var left := HBoxContainer.new()
 	ui.add_child(left)
 	left.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
@@ -262,7 +296,13 @@ func make_ui():
 func add_hold(parent: Control, caption: String):
 	var b := Button.new()
 	parent.add_child(b)
-	b.text=caption
+	b.text={"LEFT":"◀","RIGHT":"▶","BRAKE":"BRAKE","GAS":"ACCEL"}.get(caption,caption)
+	var style := StyleBoxFlat.new()
+	style.bg_color=Color(0.04,0.07,0.10,0.48)
+	style.set_corner_radius_all(18)
+	style.set_border_width_all(1)
+	style.border_color=Color(1,1,1,0.35)
+	b.add_theme_stylebox_override("normal",style)
 	b.custom_minimum_size=Vector2(105,80)
 	b.add_theme_font_size_override("font_size",22)
 	zones[caption]=b
