@@ -288,7 +288,30 @@ func road_point(s: float, lateral: float, y: float) -> Vector3:
 func strip(st: SurfaceTool,s: float,e: float,l: float,r: float,y: float,c: Color):
 	quad(st,road_point(s,l,y),road_point(s,r,y),road_point(e,r,y),road_point(e,l,y),c,c,c,c)
 
+var pine_asset: PackedScene
+var pine_checked := false
+
 func pine(root: Node3D,p: Vector3,h: float):
+	if not pine_checked:
+		pine_checked=true
+		if ResourceLoader.exists("res://assets/pine.glb"):
+			pine_asset=load("res://assets/pine.glb") as PackedScene
+	if pine_asset != null:
+		var model := pine_asset.instantiate() as Node3D
+		root.add_child(model)
+		model.position=p
+		model.scale=Vector3.ONE*(h/1.89)
+		model.rotation.y=rng.randf_range(0.0,TAU)
+		var body := StaticBody3D.new()
+		root.add_child(body)
+		body.position=p+Vector3.UP*h*0.4
+		var shape := CollisionShape3D.new()
+		var cylinder := CylinderShape3D.new()
+		cylinder.radius=h*0.045
+		cylinder.height=h*0.8
+		shape.shape=cylinder
+		body.add_child(shape)
+		return
 	var trunk := MeshInstance3D.new()
 	var bark := CylinderMesh.new()
 	bark.top_radius=h*0.012
