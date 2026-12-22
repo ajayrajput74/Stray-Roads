@@ -1,6 +1,7 @@
 extends Node3D
 var car: Node3D
 var vehicle: VehicleBody3D
+var drive_started := false
 var physics_wheels: Array[VehicleWheel3D] = []
 var wheel_pivots: Array[Node3D] = []
 var wheel_spinners: Array[Node3D] = []
@@ -76,6 +77,8 @@ func _ready():
 	env.environment.fog_density=0.0018
 	vehicle=VehicleBody3D.new()
 	vehicle.mass=1350.0
+	vehicle.freeze=true
+	vehicle.brake=80.0
 	vehicle.center_of_mass_mode=RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
 	vehicle.center_of_mass=Vector3(0,-0.25,0)
 	vehicle.continuous_cd=true
@@ -90,7 +93,7 @@ func _ready():
 	hull.position.y=0.05
 	car=Node3D.new()
 	vehicle.add_child(car)
-	car.position.y=-0.55
+	car.position.y=-0.40
 	car.rotation.y=PI
 	make_car()
 	for i in range(wheel_spinners.size()):
@@ -98,7 +101,7 @@ func _ready():
 		var old_pivot := spin.get_parent() as Node3D
 		var wheel := VehicleWheel3D.new()
 		vehicle.add_child(wheel)
-		wheel.position=Vector3(-old_pivot.position.x,-0.18,-old_pivot.position.z)
+		wheel.position=Vector3(-old_pivot.position.x,0.0,-old_pivot.position.z)
 		wheel.wheel_radius=0.37
 		wheel.wheel_rest_length=0.20
 		wheel.suspension_travel=0.25
@@ -276,6 +279,10 @@ func finish_surface(root: Node3D, st: SurfaceTool, kind: String):
 	root.add_child(n)
 	if kind=="ground" or kind=="road":
 		n.create_trimesh_collision()
+		var body := n.get_child(n.get_child_count()-1) as StaticBody3D
+		var collider := body.get_child(0) as CollisionShape3D
+		var concave := collider.shape as ConcavePolygonShape3D
+		concave.backface_collision=true
 
 func ground_color(p: Vector3) -> Color:
 	var n := detail_noise.get_noise_2d(p.x,p.z)
@@ -485,23 +492,29 @@ func _physics_process(dt: float):
 	if held("LEFT") or Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT): turn=-1
 	if held("RIGHT") or Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT): turn=1
 	steering=move_toward(steering,turn,dt*3.5)
-	speed=vehicle.linear_velocity.length()
+	if not drive_started and gas:
+		drive_started=true
+		vehicle.freeze=false
+	if not drive_started:
+		vehicle.linear_velocity=Vector3.ZERO
+		vehicle.angular_velocity=Vector3.ZERO
+	speed=Vector2(vehicle.linear_velocity.x,vehicle.linear_velocity.z).length()
 	var offroad := absf(vehicle.position.x-road_x(-vehicle.position.z))>4.5
 	vehicle.steering=-steering*lerpf(0.48,0.10,clampf(speed/38.0,0.0,1.0))
 	vehicle.engine_force=2200.0 if gas and speed<48.0 else 0.0
-	vehicle.brake=45.0 if stop else (1.0 if not gas else 0.0)
+	vehicle.brake=80.0 if stop or not drive_started else (12.0 if not gas else 0.0)
 	for wheel in physics_wheels:
 		wheel.wheel_friction_slip=1.6 if offroad else 3.0
 	for light in brake_lights:
 		light.emission_energy_multiplier=2.8 if stop else 0.65
 	odometer+=speed*dt
 	distance=-vehicle.position.z
-	if vehicle.position.y < -15.0 or absf(vehicle.position.x-road_x(distance))>210.0 or (vehicle.global_basis.y.y<0.15 and speed<1.0):
+	if vehicle.position.y < ground_contact(vehicle.position.x,vehicle.position.z)-0.15 or absf(vehicle.position.x-road_x(distance))>210.0 or (vehicle.global_basis.y.y<0.15 and speed<1.0):
 		vehicle.global_transform=Transform3D(Basis(Vector3.UP,PI),Vector3(road_x(distance),1.2,-distance))
 		vehicle.linear_velocity=Vector3.ZERO
 		vehicle.angular_velocity=Vector3.ZERO
-	var basis := car.global_basis
-	var target := car.global_position+basis*Vector3(0,2.65,6.3)
+	var basis := Basis(Vector3.UP,car.global_rotation.y)
+	var target := car.global_position+basis*Vector3(0,3.1,7.5)
 	if mode==1: target=car.global_position+basis*Vector3(0,1.65,-0.55)
 	if mode==2: target=car.global_position+basis*Vector3(0,1.15,-2.2)
 	target.y=maxf(target.y,ground_contact(target.x,target.z)+1.1)
